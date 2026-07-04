@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package trading.v1;
+
+// Generated Go lands in proto/generated as package `tradingpb`.
+option go_package = "github.com/rafliputraa/xk6-trading/proto/generated;tradingpb";
+
+// ---------------------------------------------------------------------------
+// Enumerations
+// ---------------------------------------------------------------------------
+
+// Side of the book.
+enum Side {
+  SIDE_UNSPECIFIED = 0;
+  SIDE_BUY = 1;
+  SIDE_SELL = 2;
+}
+
+// Order type. TimeInForce is carried separately for limit orders.
+enum OrderType {
+  ORDER_TYPE_UNSPECIFIED = 0;
+  ORDER_TYPE_MARKET = 1;   // execute immediately at best available price
+  ORDER_TYPE_LIMIT = 2;    // rest on the book at `price` or better
+  ORDER_TYPE_STOP_LOSS = 3; // trigger a market order once `stop_price` is hit
+}
+
+enum TimeInForce {
+  TIME_IN_FORCE_UNSPECIFIED = 0;
+  TIME_IN_FORCE_GTC = 1; // good-till-cancel
+  TIME_IN_FORCE_IOC = 2; // immediate-or-cancel
+  TIME_IN_FORCE_FOK = 3; // fill-or-kill
+  TIME_IN_FORCE_DAY = 4; // good-for-day
+}
+
+// Lifecycle states. The happy path is:
+//   NEW -> ACCEPTED -> (PARTIALLY_FILLED) -> FILLED
+// Cancels/replaces branch off from ACCEPTED / PARTIALLY_FILLED.
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_NEW = 1;              // received, not yet risk-checked
+  ORDER_STATUS_ACCEPTED = 2;         // passed risk, resting on the book
+  ORDER_STATUS_PARTIALLY_FILLED = 3;
+  ORDER_STATUS_FILLED = 4;
+  ORDER_STATUS_CANCELED = 5;
+  ORDER_STATUS_REPLACED = 6;
+  ORDER_STATUS_REJECTED = 7;         // failed validation or risk engine
+}
+
+// Reason attached to a REJECTED order so load tests can classify failures.
+enum RejectReason {
+  REJECT_REASON_UNSPECIFIED = 0;
+  REJECT_REASON_INVALID_SYMBOL = 1;
+  REJECT_REASON_QUANTITY_TOO_LARGE = 2;
+  REJECT_REASON_PRICE_OUT_OF_RANGE = 3;
+  REJECT_REASON_INSUFFICIENT_MARGIN = 4;
+  REJECT_REASON_RISK_ENGINE_REJECT = 5;
+  REJECT_REASON_RATE_LIMITED = 6;
+  REJECT_REASON_UNKNOWN_ORDER = 7;
+}
+
+// ---------------------------------------------------------------------------
+// Core messages
+// ---------------------------------------------------------------------------
+
+// Money and quantities are transported as strings to avoid float rounding on
+// the wire — a standard practice in exchange protocols. Clients parse to
+// decimal locally. Prices are quoted in the instrument's minor currency unit.
+message Order {
+  string order_id = 1;         // server-assigned, stable across replaces
+  string client_order_id = 2;  // caller-assigned idempotency handle
+  string trader_id = 3;
+  string symbol = 4;
+  Side side = 5;
+  OrderType order_type = 6;
+  TimeInForce time_in_force = 7;
+  string price = 8;            // limit price ("" for market)
+  string stop_price = 9;      // trigger price (stop-loss only)
+  string quantity = 10;
+  string filled_quantity = 11;
+  string avg_fill_price = 12;
+  OrderStatus status = 13;
+  RejectReason reject_reason = 14;
+  int64 created_at_unix_nanos = 15;
+  int64 updated_at_unix_nanos = 16;
+}
+
+// Correlation metadata propagated across every RPC and the market-data stream.
+// request_id is UUID v7 (time-ordered) so distributed traces sort naturally.
+message RequestContext {
+  string request_id = 1;      // UUID v7, unique per RPC
+  string idempotency_key = 2; // stable across retries of the same intent
+  string trader_id = 3;
+  string session_token = 4;
+  int64 client_send_unix_nanos = 5; // for one-way latency estimation
+  string zone = 6;            // asia | europe | us  (distributed sharding)
+}

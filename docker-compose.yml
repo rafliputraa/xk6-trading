@@ -1,0 +1,96 @@
+# Full observability + load-generation stack for the xk6-trading suite.
+#
+#   docker compose up -d --build            # infra + mock backend
+#   K6_SCENARIO=smoke docker compose run --rm k6   # run a scenario
+#
+# Grafana  → http://localhost:3000  (admin / admin)
+# InfluxDB → http://localhost:8086  (org "trading", bucket "k6")
+services:
+  # --------------------------------------------------------------------------
+  influxdb:
+    image: influxdb:2.7
+    container_name: trading-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: admin12345
+      DOCKER_INFLUXDB_INIT_ORG: trading
+      DOCKER_INFLUXDB_INIT_BUCKET: k6
+      DOCKER_INFLUXDB_INIT_RETENTION: 7d
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: supersecrettoken-change-me
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # --------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: trading-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      influxdb:
+        condition: service_healthy
+
+  # --------------------------------------------------------------------------
+  mockserver:
+    build:
+      context: .
+      dockerfile: Dockerfile.mock
+    container_name: trading-mock
+    command: ["--order-addr", ":9090", "--market-addr", ":9091", "--reject-rate", "0.003"]
+    ports:
+      - "9090:9090"
+      - "9091:9091"
+
+  # --------------------------------------------------------------------------
+  # On-demand load generator. Not started by `up`; invoke with:
+  #   K6_SCENARIO=load docker compose run --rm k6
+  k6:
+    build:
+      context: .
+      dockerfile: Dockerfile.k6
+    profiles: ["run"]
+    environment:
+      K6_SCENARIO: "${K6_SCENARIO:-smoke}"
+      ORDER_ADDR: "mockserver:9090"
+      MARKET_ADDR: "mockserver:9091"
+      ZONE: "${ZONE:-asia}"
+      # xk6-output-influxdb configuration
+      K6_INFLUXDB_ADDR: "http://influxdb:8086"
+      K6_INFLUXDB_ORGANIZATION: "trading"
+      K6_INFLUXDB_BUCKET: "k6"
+      K6_INFLUXDB_TOKEN: "supersecrettoken-change-me"
+      K6_INFLUXDB_PUSH_INTERVAL: "1s"
+    command:
+      - "run"
+      - "--out"
+      - "xk6-influxdb"
+      - "--tag"
+      - "test_scenario=${K6_SCENARIO:-smoke}"
+      - "/scripts/main.js"
+    depends_on:
+      influxdb:
+        condition: service_healthy
+      mockserver:
+        condition: service_started
+
+volumes:
+  influxdb-data:
+  grafana-data:

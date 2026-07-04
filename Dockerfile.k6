@@ -1,0 +1,31 @@
+# ---- build stage: compile a custom k6 with the trading extension -----------
+FROM golang:1.22-bookworm AS build
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends protobuf-compiler make git \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+RUN go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2 \
+ && go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.4.0 \
+ && go install go.k6.io/xk6/cmd/xk6@latest
+ENV PATH="/root/go/bin:${PATH}"
+
+# Generate protobuf, then embed the extension + the InfluxDB v2 output into k6.
+RUN make proto \
+ && go mod tidy \
+ && xk6 build v0.51.0 \
+      --with github.com/rafliputraa/xk6-trading=. \
+      --with github.com/grafana/xk6-output-influxdb@latest \
+      --output /out/k6
+
+# ---- runtime stage ---------------------------------------------------------
+FROM alpine:3.20
+RUN adduser -D -u 12345 k6
+COPY --from=build /out/k6 /usr/bin/k6
+COPY scripts /scripts
+WORKDIR /scripts
+USER k6
+ENTRYPOINT ["k6"]

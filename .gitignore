@@ -1,0 +1,28 @@
+# Build artefacts
+/k6
+/bin/
+mockserver/mockserver
+*.exe
+
+# Generated protobuf (produced by `make proto`)
+proto/generated/*.pb.go
+
+# Test output
+/reports/*.html
+/reports/*.json
+summary.html
+summary.json
+
+# Local env / secrets
+.env
+*.local
+
+# Go
+vendor/
+go.sum
+
+# Editor
+.idea/
+.vscode/
+*.swp
+.DS_Store

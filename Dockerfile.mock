@@ -1,0 +1,26 @@
+# ---- build stage: generate protobuf, compile the mock backend --------------
+FROM golang:1.22-bookworm AS build
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends protobuf-compiler make \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . .
+
+# protoc plugins
+RUN go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2 \
+ && go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.4.0
+ENV PATH="/root/go/bin:${PATH}"
+
+# Generate bindings, resolve the module graph, build a static binary.
+RUN make proto \
+ && go mod tidy \
+ && cd mockserver && CGO_ENABLED=0 GOOS=linux go build -trimpath -o /out/mockserver .
+
+# ---- runtime stage: distroless static --------------------------------------
+FROM gcr.io/distroless/static-debian12
+COPY --from=build /out/mockserver /mockserver
+EXPOSE 9090 9091
+ENTRYPOINT ["/mockserver"]
+CMD ["--order-addr", ":9090", "--market-addr", ":9091"]
